@@ -69,9 +69,8 @@
   <section class="wrap">
     <h2>ডাউনলোড করুন</h2>
     <p class="note">অ্যান্ড্রয়েড ফোনের জন্য। ইনস্টলের সময় ফোন অজানা উৎস থেকে ইনস্টলের অনুমতি চাইতে পারে।</p>
-    <ul class="list">
-      <li><a href="https://github.com/tropelon/App/releases/download/keyboard/Tropelon_keyboard_V1_16_december_2026.apk"><b>tropelon Keyboard</b><span class="what">সহজে টাইপ করার কিবোর্ড। সংস্করণ ১.০, ২৩.১ MB।</span><span class="go">ডাউনলোড</span></a></li>
-    </ul>
+    <!-- এই তালিকা নিজে নিজে বানানো হয়: tropelon/App-এ নতুন Release দিলে কিছুক্ষণের মধ্যে এখানে চলে আসে। -->
+    <div id="apps"><p class="note">তালিকা লোড হয়নি। সব অ্যাপ দেখুন: <a class="plain" href="https://github.com/tropelon/App/releases">GitHub Releases</a></p></div>
   </section>
 
   <section class="wrap">
@@ -107,5 +106,70 @@
   </div>
 </footer>
 
+<script>
+(function () {
+  var box = document.getElementById('apps');
+  if (!box) return;
+  var D = '০১২৩৪৫৬৭৮৯', M = ['জানুয়ারি','ফেব্রুয়ারি','মার্চ','এপ্রিল','মে','জুন','জুলাই','আগস্ট','সেপ্টেম্বর','অক্টোবর','নভেম্বর','ডিসেম্বর'];
+  function bn(s) { return String(s).replace(/[0-9]/g, function (d) { return D.charAt(+d); }); }
+  function mb(n) { return bn((n / 1048576).toFixed(1)) + ' MB'; }
+  function day(iso) {
+    var t = Date.parse(iso); if (isNaN(t)) return '';
+    var d = new Date(t + 6 * 3600000);
+    return bn(d.getUTCDate()) + ' ' + M[d.getUTCMonth()] + ' ' + bn(d.getUTCFullYear());
+  }
+  function ok(u) { return typeof u === 'string' && u.indexOf('https://github.com/') === 0; }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text) e.textContent = text;
+    return e;
+  }
+  function label(f, all) {
+    if (all.length < 2) return 'ডাউনলোড';
+    var ext = (f.name.split('.').pop() || '').toUpperCase();
+    var same = all.filter(function (x) { return (x.name.split('.').pop() || '').toUpperCase() === ext; }).length;
+    return same > 1 ? f.name : ext + ' ডাউনলোড';
+  }
+  fetch('apps.json', { cache: 'no-cache' }).then(function (r) {
+    if (!r.ok) throw new Error(r.status);
+    return r.json();
+  }).then(function (data) {
+    var apps = (data.apps || []).filter(function (a) { return a.files && a.files.length; });
+    if (!apps.length) throw new Error('empty');
+    var groups = [], idx = {};
+    apps.forEach(function (a) {
+      var c = a.category || 'অ্যাপ';
+      if (!(c in idx)) { idx[c] = groups.length; groups.push({ name: c, items: [] }); }
+      groups[idx[c]].items.push(a);
+    });
+    box.textContent = '';
+    groups.forEach(function (g) {
+      if (groups.length > 1 || g.name !== 'অ্যাপ') box.appendChild(el('h3', 'cat', g.name));
+      var ul = el('ul', 'list');
+      g.items.forEach(function (a) {
+        var li = el('li'), row = el('div');
+        row.appendChild(el('b', '', a.name));
+        if (a.description) row.appendChild(el('span', 'what', a.description));
+        var meta = [mb(a.files[0].size), day(a.published)].filter(Boolean).join(', ');
+        row.appendChild(el('span', 'meta', meta));
+        if (a.prerelease) row.appendChild(el('span', 'tag', 'পরীক্ষামূলক সংস্করণ'));
+        var acts = el('span', 'acts');
+        a.files.forEach(function (f) {
+          if (!ok(f.url)) return;
+          var link = el('a', 'get', label(f, a.files));
+          link.href = f.url;
+          link.rel = 'noopener';
+          acts.appendChild(link);
+        });
+        row.appendChild(acts);
+        li.appendChild(row);
+        ul.appendChild(li);
+      });
+      box.appendChild(ul);
+    });
+  }).catch(function () { /* তালিকা না এলে ফাঁকা জায়গার লেখাটাই থাকে */ });
+})();
+</script>
 </body>
 </html>

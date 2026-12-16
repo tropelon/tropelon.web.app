@@ -35,6 +35,13 @@ main>section.wrap{margin-top:48px}
 .list .state{background:var(--tint);color:var(--apps)}
 .list a:hover b{color:var(--apps);text-decoration:underline;text-underline-offset:4px}
 .soon .state{grid-column:1;grid-row:auto;justify-self:start;margin-top:8px}
+.cat{margin-top:26px;font-size:1.05rem;font-weight:800;color:var(--apps)}
+.cat+.list{margin-top:8px}
+.list .meta{grid-column:1;color:var(--muted);font-size:.85rem}
+.list .tag{grid-column:1;justify-self:start;margin-top:6px;padding:2px 10px;border-radius:8px;background:var(--tint);color:var(--apps);font-weight:700;font-size:.8rem}
+.list .acts{grid-column:2;grid-row:1 / span 3;display:flex;flex-direction:column;gap:8px;align-items:stretch}
+.list .acts .get{grid-column:auto;grid-row:auto;text-align:center}
+a.plain{color:var(--apps);font-weight:700;text-decoration:underline;text-underline-offset:3px}
 
 .ask p{margin-top:8px}
 .ask a{color:var(--apps);font-weight:700;text-decoration:underline;text-underline-offset:3px}

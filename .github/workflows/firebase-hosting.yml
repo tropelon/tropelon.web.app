@@ -1,9 +1,17 @@
 name: Deploy to Firebase Hosting
 
+# চলে: main-এ কিছু আপলোড হলে, প্রতি ৩ ঘণ্টায় নিজে নিজে, আর হাতে Run workflow চাপলে।
 on:
   push:
     branches:
       - main
+  schedule:
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
 
 jobs:
   build_and_deploy:
@@ -11,6 +19,55 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Build apps.json from tropelon/App releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node --input-type=module - <<'EOF'
+          import { writeFileSync } from 'node:fs';
+          const url = process.env.RELEASES_URL || 'https://api.github.com/repos/tropelon/App/releases?per_page=100';
+          const headers = { 'Accept': 'application/vnd.github+json', 'User-Agent': 'tropelon-site-build' };
+          if (process.env.GH_TOKEN && !process.env.RELEASES_URL) headers['Authorization'] = 'Bearer ' + process.env.GH_TOKEN;
+          let list = null;
+          for (let i = 1; i <= 3 && !list; i++) {
+            try {
+              const res = await fetch(url, { headers });
+              if (res.ok) list = await res.json();
+              else console.log('attempt ' + i + ': HTTP ' + res.status);
+            } catch (e) {
+              console.log('attempt ' + i + ': ' + e.message);
+            }
+            if (!list && i < 3) await new Promise(r => setTimeout(r, 5000));
+          }
+          if (!Array.isArray(list)) {
+            console.error('Could not read releases. Stopping so the live site stays as it is.');
+            process.exit(1);
+          }
+          const apps = list.filter(r => !r.draft).map(r => {
+            const lines = String(r.body || '').replace(/\r/g, '').split('\n');
+            let category = '';
+            const rest = [];
+            for (const l of lines) {
+              const m = l.match(/^\s*(?:বিভাগ|category)\s*[:：]\s*(.+?)\s*$/i);
+              if (m && !category) category = m[1]; else rest.push(l);
+            }
+            const first = rest.join('\n').trim().split(/\n\s*\n/)[0] || '';
+            const description = first.replace(/[#*`>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 300);
+            return {
+              name: String(r.name || r.tag_name).trim(),
+              tag: r.tag_name,
+              category: category || 'অ্যাপ',
+              description: description,
+              prerelease: !!r.prerelease,
+              published: r.published_at,
+              page: r.html_url,
+              files: (r.assets || []).map(a => ({ name: a.name, size: a.size, url: a.browser_download_url }))
+            };
+          }).filter(a => a.files.length > 0);
+          writeFileSync('apps.json', JSON.stringify({ generated: new Date().toISOString(), apps: apps }, null, 2));
+          console.log('apps.json written with ' + apps.length + ' app(s)');
+          EOF
 
       - name: Deploy to Firebase Hosting
         uses: FirebaseExtended/action-hosting-deploy@v0

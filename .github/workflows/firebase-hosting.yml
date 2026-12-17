@@ -13,6 +13,9 @@ concurrency:
   group: deploy
   cancel-in-progress: false
 
+env:
+  INDEXNOW_KEY: e1ce922a8c12ade93b8dd440bf3d566e
+
 jobs:
   build_and_deploy:
     runs-on: ubuntu-latest
@@ -20,12 +23,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build apps.json from tropelon/App releases
+      - name: Build apps.json, updates, sitemap and robots from tropelon/App releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           node --input-type=module - <<'EOF'
-          import { writeFileSync } from 'node:fs';
+          import { writeFileSync, mkdirSync } from 'node:fs';
           const url = process.env.RELEASES_URL || 'https://api.github.com/repos/tropelon/App/releases?per_page=100';
           const headers = { 'Accept': 'application/vnd.github+json', 'User-Agent': 'tropelon-site-build' };
           if (process.env.GH_TOKEN && !process.env.RELEASES_URL) headers['Authorization'] = 'Bearer ' + process.env.GH_TOKEN;
@@ -44,13 +47,20 @@ jobs:
             console.error('Could not read releases. Stopping so the live site stays as it is.');
             process.exit(1);
           }
+          const toAscii = s => String(s).replace(/[০-৯]/g, d => '০১২৩৪৫৬৭৮৯'.indexOf(d));
+          const reCat = /^\s*(?:বিভাগ|category)\s*[:：]\s*(.+?)\s*$/i;
+          const reCode = /^\s*(?:ভার্সন[ -]?কোড|সংস্করণ[ -]?কোড|version[ _-]?code)\s*[:：]\s*([0-9০-৯]+)\s*$/i;
+          const reName = /^\s*(?:ভার্সন|সংস্করণ|version(?:[ _-]?name)?)\s*[:：]\s*(.+?)\s*$/i;
           const apps = list.filter(r => !r.draft).map(r => {
             const lines = String(r.body || '').replace(/\r/g, '').split('\n');
-            let category = '';
+            let category = '', versionCode = 0, versionName = '';
             const rest = [];
             for (const l of lines) {
-              const m = l.match(/^\s*(?:বিভাগ|category)\s*[:：]\s*(.+?)\s*$/i);
-              if (m && !category) category = m[1]; else rest.push(l);
+              let m;
+              if (!category && (m = l.match(reCat))) category = m[1];
+              else if (!versionCode && (m = l.match(reCode))) versionCode = parseInt(toAscii(m[1]), 10);
+              else if (!versionName && (m = l.match(reName))) versionName = toAscii(m[1]);
+              else rest.push(l);
             }
             const first = rest.join('\n').trim().split(/\n\s*\n/)[0] || '';
             const description = first.replace(/[#*`>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 300);
@@ -58,6 +68,8 @@ jobs:
               name: String(r.name || r.tag_name).trim(),
               tag: r.tag_name,
               category: category || 'অ্যাপ',
+              versionCode: versionCode,
+              versionName: versionName,
               description: description,
               prerelease: !!r.prerelease,
               published: r.published_at,
@@ -67,6 +79,48 @@ jobs:
           }).filter(a => a.files.length > 0);
           writeFileSync('apps.json', JSON.stringify({ generated: new Date().toISOString(), apps: apps }, null, 2));
           console.log('apps.json written with ' + apps.length + ' app(s)');
+
+          // অ্যাপের ভেতরের আপডেট পপআপ এই ফাইল পড়ে: /updates/<tag>.json
+          mkdirSync('updates', { recursive: true });
+          let n = 0;
+          for (const a of apps) {
+            const apk = a.files.find(f => /\.apk$/i.test(f.name));
+            if (!apk) continue;
+            const info = {
+              id: a.tag, name: a.name, versionCode: a.versionCode, versionName: a.versionName,
+              apkUrl: apk.url, size: apk.size, notes: a.description,
+              published: a.published, prerelease: a.prerelease, page: a.page
+            };
+            writeFileSync('updates/' + a.tag.replace(/[^A-Za-z0-9._-]/g, '-') + '.json', JSON.stringify(info, null, 2));
+            n++;
+            if (!a.versionCode) console.log('WARNING: "' + a.tag + '" has no versionCode line, so apps cannot detect updates for it');
+          }
+          console.log('updates/*.json written: ' + n);
+
+          // সার্চ ইঞ্জিনের জন্য
+          const latest = apps.map(a => a.published).filter(Boolean).sort().pop();
+          const lastmod = (latest || new Date().toISOString()).slice(0, 10);
+          writeFileSync('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url>\n    <loc>https://tropelon.web.app/</loc>\n    <lastmod>' + lastmod + '</lastmod>\n  </url>\n</urlset>\n');
+          writeFileSync('robots.txt', 'User-agent: *\nAllow: /\nDisallow: /updates/\nDisallow: /apps.json\n\nSitemap: https://tropelon.web.app/sitemap.xml\n');
+          const key = process.env.INDEXNOW_KEY;
+          if (key) writeFileSync(key + '.txt', key);
+          console.log('sitemap.xml, robots.txt and IndexNow key file written');
+          EOF
+
+      - name: Check if the app list changed since the live site
+        id: prev
+        run: |
+          node --input-type=module - <<'EOF'
+          import { readFileSync, appendFileSync } from 'node:fs';
+          let prev = [];
+          try {
+            const r = await fetch(process.env.PREV_URL || 'https://tropelon.web.app/apps.json', { headers: { 'Cache-Control': 'no-cache' } });
+            if (r.ok) prev = (await r.json()).apps || [];
+          } catch (e) { console.log('could not read live apps.json: ' + e.message); }
+          const cur = JSON.parse(readFileSync('apps.json', 'utf8')).apps;
+          const changed = JSON.stringify(prev) !== JSON.stringify(cur);
+          console.log('app list changed: ' + changed);
+          appendFileSync(process.env.GITHUB_OUTPUT, 'changed=' + changed + '\n');
           EOF
 
       - name: Deploy to Firebase Hosting
@@ -76,3 +130,13 @@ jobs:
           firebaseServiceAccount: '${{ secrets.FIREBASE_SERVICE_ACCOUNT }}'
           channelId: live
           projectId: tropelon-bd
+
+      - name: Tell search engines about the update (IndexNow)
+        if: github.event_name == 'push' || steps.prev.outputs.changed == 'true'
+        continue-on-error: true
+        run: |
+          sleep 20
+          curl -sS -m 30 -X POST "${INDEXNOW_URL:-https://api.indexnow.org/indexnow}" \
+            -H 'Content-Type: application/json; charset=utf-8' \
+            -d '{"host":"tropelon.web.app","key":"'"$INDEXNOW_KEY"'","keyLocation":"https://tropelon.web.app/'"$INDEXNOW_KEY"'.txt","urlList":["https://tropelon.web.app/"]}' \
+            -w '\nIndexNow HTTP %{http_code}\n'
